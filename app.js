@@ -1,7 +1,7 @@
 import {
   KM, MILE, destinationPoint, elevationStats, summariseExtras, hillCategory, scoreRoute,
   pickDistinct, formatDistance, formatElevation, buildGpx,
-} from "./lib.js?v=4";
+} from "./lib.js?v=5";
 
 /* ---------- storage (wrapped: private modes can throw) ---------- */
 const store = {
@@ -108,7 +108,9 @@ class OrsError extends Error {
 
 async function ors(path, body) {
   if (!state.apiKey) throw new OrsError(0, "Add your OpenRouteService API key in Settings first.");
-  const res = await fetch(`https://api.openrouteservice.org${path}`, {
+  let res;
+  try {
+    res = await fetch(`https://api.openrouteservice.org${path}`, {
     method: body ? "POST" : "GET",
     headers: {
       Authorization: state.apiKey,
@@ -116,7 +118,13 @@ async function ors(path, body) {
       Accept: "application/json, application/geo+json",
     },
     body: body ? JSON.stringify(body) : undefined,
-  });
+    });
+  } catch {
+    // OpenRouteService answers an unknown key without CORS headers, so the browser only sees a network failure.
+    throw new OrsError(0, navigator.onLine === false
+      ? "You're offline. Connect to the internet and try again."
+      : "Couldn't reach OpenRouteService. This usually means the API key is wrong. Re-paste it in Settings.");
+  }
   if (!res.ok) {
     let msg = `Request failed (${res.status})`, code;
     try {
@@ -454,15 +462,21 @@ function syncSegs() {
 function renderPresets() {
   const list = PRESETS[state.prefs.unit];
   $("#presets").innerHTML = list
-    .map((v) => `<button type="button" class="preset ${v === state.distance ? "on" : ""}" data-v="${v}">${PRESET_NAMES[v] || v} ${PRESET_NAMES[v] ? "" : state.prefs.unit === "mi" ? "mi" : "k"}</button>`)
+    .map((v) => `<button type="button" class="preset ${v === state.distance ? "on" : ""}" data-v="${v}">${PRESET_NAMES[v] || `${v}${state.prefs.unit === "mi" ? " mi" : "k"}`}</button>`)
     .join("");
   $("#bibUnit").textContent = state.prefs.unit === "mi" ? "mi" : "km";
+}
+
+function sizeBib() {
+  const el = $("#distanceInput");
+  el.style.width = `${Math.max(1, String(el.value).length) * 0.56 + 0.1}em`;
 }
 
 function setDistance(v) {
   v = Math.round(Math.min(state.prefs.unit === "mi" ? 31 : 50, Math.max(1, v)) * 10) / 10;
   state.distance = v;
   $("#distanceInput").value = v;
+  sizeBib();
   store.set("runloop.distance", v);
   renderPresets();
 }
@@ -494,6 +508,7 @@ document.querySelectorAll(".step").forEach((b) =>
 );
 $("#distanceInput").addEventListener("input", (e) => {
   const v = parseFloat(e.target.value);
+  sizeBib();
   if (v > 0) { state.distance = v; store.set("runloop.distance", v); renderPresets(); }
 });
 $("#distanceInput").addEventListener("blur", () => setDistance(state.distance));
@@ -625,7 +640,8 @@ dlg.addEventListener("close", () => {
   if (dlg.returnValue !== "save") return;
   state.apiKey = $("#apiKeyInput").value.trim();
   store.set("runloop.apiKey", state.apiKey);
-  toast(state.apiKey ? "API key saved on this device." : "API key removed.");
+  if (state.apiKey && state.apiKey.length < 40) toast("Saved, but that looks shorter than an OpenRouteService key. Copy the whole key from your dashboard.", 6000);
+  else toast(state.apiKey ? "API key saved on this device." : "API key removed.");
 });
 
 /* ---------- init ---------- */

@@ -86,7 +86,7 @@ svg { fill: currentColor; }
 .step:active { transform: scale(.94); }
 .bib-num { display: flex; align-items: baseline; justify-content: center; gap: 4px; }
 .bib-num input {
-  width: 4.2ch; border: 0; background: transparent; text-align: right; color: var(--ink);
+  width: 1.2em; border: 0; background: transparent; text-align: center; color: var(--ink);
   font-family: var(--num); font-weight: 800; font-size: clamp(64px, 20vw, 88px); line-height: 1; letter-spacing: -1px;
   padding: 0; -moz-appearance: textfield; outline: none;
 }
