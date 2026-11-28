@@ -1,7 +1,7 @@
 import {
   KM, MILE, destinationPoint, elevationStats, summariseExtras, hillCategory, scoreRoute,
   pickDistinct, formatDistance, formatElevation, buildGpx,
-} from "./lib.js";
+} from "./lib.js?v=3";
 
 /* ---------- storage (wrapped: private modes can throw) ---------- */
 const store = {
