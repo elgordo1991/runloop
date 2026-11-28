@@ -1,7 +1,7 @@
 import {
   KM, MILE, destinationPoint, elevationStats, summariseExtras, hillCategory, scoreRoute,
   pickDistinct, formatDistance, formatElevation, buildGpx,
-} from "./lib.js?v=6";
+} from "./lib.js?v=7";
 
 /* ---------- storage (wrapped: private modes can throw) ---------- */
 const store = {
@@ -97,7 +97,12 @@ function drawRoutes({ fit = true } = {}) {
     line.on("click", (ev) => { L.DomEvent.stop(ev); selectRoute(i, { scrollCard: true }); });
     routeLayers.push(line);
   }
-  const r = state.routes[state.selected];
+  const sel = state.routes[state.selected];
+  if (sel && state.start) {
+    const a = [state.start[1], state.start[0]], b = [sel.coords[0][1], sel.coords[0][0]];
+    if (map.distance(a, b) > 15) routeLayers.push(L.polyline([a, b], { color: COLORS[state.selected], weight: 3, dashArray: "2 7", opacity: 0.9, interactive: false }).addTo(map));
+  }
+  const r = sel;
   if (r && fit) map.fitBounds(L.latLngBounds(r.coords.map((c) => [c[1], c[0]])), mapPadding());
 }
 
@@ -312,10 +317,12 @@ function cardHtml(r, i, { saved = false } = {}) {
       <div class="fig"><b>${pct(r.extras.way.path)}</b><span>On paths</span></div>
     </div>
     <canvas class="elev" data-i="${i}" aria-label="Elevation profile"></canvas>
-    <div class="surface" aria-hidden="true">
+    ${s.unknown > 0.85
+      ? `<div class="surface-legend"><span>No surface data for these paths</span></div>`
+      : `<div class="surface" aria-hidden="true">
       <i class="paved" style="width:${s.paved * 100}%"></i><i class="unpaved" style="width:${s.unpaved * 100}%"></i>
     </div>
-    <div class="surface-legend"><span><b>${pct(s.paved)}</b> paved</span><span><b>${pct(s.unpaved)}</b> trail or unpaved</span></div>
+    <div class="surface-legend"><span><b>${pct(s.paved)}</b> paved</span><span><b>${pct(s.unpaved)}</b> trail or unpaved</span>${s.unknown > 0.15 ? `<span><b>${pct(s.unknown)}</b> unknown</span>` : ""}</div>`}
     ${busy > 0.05 ? `<div class="warn">About ${pct(busy)} runs along main roads. Check for pavements.</div>` : ""}
     <div class="actions">
       <button class="garmin" data-act="garmin" data-i="${i}">Send to Garmin</button>

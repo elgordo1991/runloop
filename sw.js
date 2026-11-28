@@ -1,12 +1,12 @@
 // Caches the app shell so it opens instantly from the home screen.
 // Map tiles and route requests always go to the network.
-const CACHE = "runloop-v6";
+const CACHE = "runloop-v7";
 const SHELL = [
   "./",
   "index.html",
-  "styles.css?v=6",
-  "app.js?v=6",
-  "lib.js?v=6",
+  "styles.css?v=7",
+  "app.js?v=7",
+  "lib.js?v=7",
   "manifest.webmanifest",
   "icons/icon-192.png",
   "icons/apple-touch-icon.png",
