@@ -18,11 +18,16 @@ const state = {
   selected: 0,
   saved: store.get("runloop.saved", []),
   busy: false,
+  view: "plan",
 };
 
-const COLORS = ["#ea580c", "#2563eb", "#16a34a"];
+const COLORS = ["#ff5a36", "#1f3bff", "#00a88f"];
 const LETTERS = ["A", "B", "C"];
+const PRESETS = { km: [5, 10, 15, 21.1], mi: [3, 5, 10, 13.1] };
+const PRESET_NAMES = { 21.1: "Half", 13.1: "Half" };
 const $ = (s) => document.querySelector(s);
+const unitM = () => (state.prefs.unit === "mi" ? MILE : KM);
+const isWide = () => matchMedia("(min-width: 900px)").matches;
 
 /* ---------- toast ---------- */
 let toastTimer;
@@ -36,36 +41,42 @@ function toast(msg, ms = 3200) {
 
 /* ---------- map ---------- */
 const map = L.map("map", { zoomControl: false, attributionControl: true }).setView([54.3, -2.5], 6);
-L.control.zoom({ position: "topright" }).addTo(map);
-L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-  maxZoom: 19,
-  attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> · Routes © <a href="https://openrouteservice.org">openrouteservice</a>',
+L.tileLayer("https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png", {
+  maxZoom: 20,
+  subdomains: "abcd",
+  attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a> · Routes <a href="https://openrouteservice.org">openrouteservice</a>',
 }).addTo(map);
 
-const startIcon = L.divIcon({ className: "", html: '<div class="start-marker"></div>', iconSize: [18, 18], iconAnchor: [9, 9] });
+const startIcon = L.divIcon({ className: "", html: '<div class="start-pin"></div>', iconSize: [22, 22], iconAnchor: [11, 11] });
 let startMarker = null;
 let routeLayers = [];
+
+function mapPadding() {
+  if (isWide()) return { paddingTopLeft: [440, 40], paddingBottomRight: [40, 40] };
+  const sheetH = $("#sheet").offsetHeight;
+  return { paddingTopLeft: [24, 84], paddingBottomRight: [24, sheetH + 24] };
+}
 
 function setStart(lngLat, { pan = true, label } = {}) {
   state.start = lngLat;
   store.set("runloop.start", lngLat);
   const ll = [lngLat[1], lngLat[0]];
   if (!startMarker) {
-    startMarker = L.marker(ll, { icon: startIcon, draggable: true }).addTo(map);
+    startMarker = L.marker(ll, { icon: startIcon, draggable: true, keyboard: false }).addTo(map);
     startMarker.on("dragend", () => {
       const p = startMarker.getLatLng();
-      setStart([p.lng, p.lat], { pan: false });
+      setStart([p.lng, p.lat], { pan: false, label: "dropped pin" });
     });
   } else startMarker.setLatLng(ll);
   if (pan) map.setView(ll, Math.max(map.getZoom(), 14));
   const hint = $("#startHint");
-  hint.textContent = label ? `Start: ${label}` : "Start set — drag the pin or tap the map to move it.";
+  hint.textContent = `Starting from ${label || "your pin"}. Drag the pin to adjust.`;
   hint.classList.add("set");
 }
 
 map.on("click", (e) => {
-  if (state.busy) return;
-  setStart([e.latlng.lng, e.latlng.lat], { pan: false });
+  if (state.busy || state.view !== "plan") return;
+  setStart([e.latlng.lng, e.latlng.lat], { pan: false, label: "dropped pin" });
 });
 
 function clearRoutes() {
@@ -73,18 +84,22 @@ function clearRoutes() {
   routeLayers = [];
 }
 
-function drawRoutes() {
+function drawRoutes({ fit = true } = {}) {
   clearRoutes();
-  state.routes.forEach((r, i) => {
+  // Unselected routes first, then the selected one on top with a white casing.
+  const order = state.routes.map((_, i) => i).filter((i) => i !== state.selected).concat(state.selected);
+  for (const i of order) {
+    const r = state.routes[i];
+    if (!r) continue;
     const sel = i === state.selected;
-    const line = L.polyline(r.coords.map((c) => [c[1], c[0]]), {
-      color: COLORS[i], weight: sel ? 6 : 4, opacity: sel ? 0.95 : 0.45,
-    }).addTo(map);
-    line.on("click", (ev) => { L.DomEvent.stop(ev); selectRoute(i); });
+    const lls = r.coords.map((c) => [c[1], c[0]]);
+    if (sel) routeLayers.push(L.polyline(lls, { color: "#fff", weight: 10, opacity: 0.9, interactive: false }).addTo(map));
+    const line = L.polyline(lls, { color: COLORS[i], weight: sel ? 6 : 4, opacity: sel ? 1 : 0.35 }).addTo(map);
+    line.on("click", (ev) => { L.DomEvent.stop(ev); selectRoute(i, { scrollCard: true }); });
     routeLayers.push(line);
-  });
-  const sel = routeLayers[state.selected];
-  if (sel) { sel.bringToFront(); map.fitBounds(sel.getBounds(), { padding: [24, 24] }); }
+  }
+  const r = state.routes[state.selected];
+  if (r && fit) map.fitBounds(L.latLngBounds(r.coords.map((c) => [c[1], c[0]])), mapPadding());
 }
 
 /* ---------- OpenRouteService ---------- */
@@ -117,9 +132,7 @@ async function ors(path, body) {
   return res.json();
 }
 
-function profileFor(prefs) {
-  return prefs.terrain === "trail" ? "foot-hiking" : "foot-walking";
-}
+const profileFor = (prefs) => (prefs.terrain === "trail" ? "foot-hiking" : "foot-walking");
 
 function weightingsFor(prefs) {
   // "quiet" favours quieter streets, "green" favours parks and green space. Both 0..1.
@@ -178,8 +191,7 @@ async function loopCandidate(prefs, target, seed, points) {
     const r = featureToRoute(await directions(prefs, [state.start], { length: Math.round(length), points, seed }));
     if (!best || Math.abs(r.distance - target) < Math.abs(best.distance - target)) best = r;
     if (Math.abs(r.distance - target) / target <= 0.03) break;
-    const ratio = Math.min(1.6, Math.max(0.6, target / Math.max(1, r.distance)));
-    length *= ratio;
+    length *= Math.min(1.6, Math.max(0.6, target / Math.max(1, r.distance)));
   }
   return finishRoute(best, "loop", prefs, target);
 }
@@ -215,12 +227,11 @@ async function runPool(tasks, limit, onDone) {
   return { results, errors };
 }
 
-async function findRoutes() {
+async function findRoutes(onProgress) {
   const prefs = state.prefs;
-  const unitM = prefs.unit === "mi" ? MILE : KM;
-  const target = state.distance * unitM;
-  if (!state.start) throw new OrsError(0, "Set a start point first: use your location, search, or tap the map.");
-  if (!(target >= 1000 && target <= 50000)) throw new OrsError(0, `Pick a distance between ${prefs.unit === "mi" ? "0.7 and 31 mi" : "1 and 50 km"}.`);
+  const target = state.distance * unitM();
+  if (!state.start) throw new OrsError(0, "Set a start point first: search, use your location, or tap the map.");
+  if (!(target >= 1000 && target <= 50000)) throw new OrsError(0, `Pick a distance between ${prefs.unit === "mi" ? "0.7 and 31 miles" : "1 and 50 km"}.`);
 
   const base = Math.floor(Math.random() * 10000);
   const offset = Math.random() * 360;
@@ -230,69 +241,79 @@ async function findRoutes() {
       : () => outBackCandidate(prefs, target, (offset + k * 72) % 360)
   );
 
-  const progress = $("#progress");
-  progress.hidden = false;
-  progress.textContent = "Finding routes…";
-  const { results, errors } = await runPool(tasks, 2, (done, total) => {
-    progress.textContent = `Finding routes… ${done}/${total}`;
-  });
-  progress.hidden = true;
-
+  const { results, errors } = await runPool(tasks, 2, onProgress);
   if (!results.length) {
     const e = errors[0];
-    if (e && notRoutable(e)) throw new OrsError(404, "Couldn't find paths near that start point. Try moving the pin onto a road or path.");
+    if (e && notRoutable(e)) throw new OrsError(404, "No paths found near that start. Move the pin onto a road or path.");
     throw e || new OrsError(0, "No routes found.");
   }
   return pickDistinct(results, 3);
 }
 
+/* ---------- views ---------- */
+function showView(name) {
+  state.view = name;
+  $("#sheet").dataset.view = name;
+  for (const v of ["plan", "results", "saved"]) $(`#view-${v}`).hidden = v !== name;
+  $("#sheet").scrollTop = 0;
+}
+
 /* ---------- rendering ---------- */
 const pct = (x) => `${Math.round(x * 100)}%`;
+const esc = (s) => String(s).replace(/[<>&"']/g, (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", '"': "&quot;", "'": "&#39;" }[c]));
 
 function routeName(r, i) {
-  const shape = r.kind === "loop" ? "loop" : "out & back";
+  const shape = r.kind === "loop" ? "loop" : "out and back";
   return `RunLoop ${formatDistance(r.distance, state.prefs.unit)} ${shape}${i != null ? ` ${LETTERS[i]}` : ""}`;
+}
+
+function distParts(m, unit) {
+  const [v, u] = formatDistance(m, unit).split(" ");
+  return `${v}<small>${u}</small>`;
 }
 
 function cardHtml(r, i, { saved = false } = {}) {
   const unit = saved ? r.unit : state.prefs.unit;
   const target = saved ? null : state.distance * (unit === "mi" ? MILE : KM);
   const offBy = target ? (r.distance - target) / target : 0;
-  const offTxt = target && Math.abs(offBy) > 0.02 ? `<span class="off">${offBy > 0 ? "+" : ""}${Math.round(offBy * 100)}%</span>` : "";
+  const offTxt = target && Math.abs(offBy) > 0.02 ? `<span class="off">${offBy > 0 ? "+" : "−"}${Math.abs(Math.round(offBy * 100))}%</span>` : "";
   const s = r.extras.surface;
   const busy = r.extras.way.busyRoad;
-  const color = saved ? "#0f172a" : COLORS[i];
-  const title = saved ? r.name : `Route ${LETTERS[i]}`;
+  const color = saved ? "#0e1330" : COLORS[i];
+  const badge = saved ? (r.kind === "loop" ? "↻" : "⇄") : LETTERS[i];
+  const isSaved = !saved && state.saved.some((x) => x.sourceKey && x.sourceKey === r.key);
   return `
   <article class="card ${!saved && i === state.selected ? "selected" : ""}" style="--c:${color}" data-i="${i}">
-    <div class="card-head">
-      <span class="swatch"></span>
-      <span class="card-title">${title}</span>
-      <span class="pill">${r.hill}</span>
-      <span class="card-dist">${formatDistance(r.distance, unit)}${offTxt}</span>
+    <div class="card-top">
+      <span class="badge" aria-hidden="true">${badge}</span>
+      <span class="card-dist">${distParts(r.distance, unit)}${offTxt}</span>
+      <span class="hill">${r.hill} · ${r.kind === "loop" ? "loop" : "out &amp; back"}</span>
     </div>
-    <div class="stats">
-      <div class="stat"><b>${formatElevation(r.elevation.ascent, unit)}</b><small>Total climb</small></div>
-      <div class="stat"><b>${r.elevation.maxGrade}%</b><small>Steepest</small></div>
-      <div class="stat"><b>${pct(r.extras.way.path)}</b><small>Paths &amp; tracks</small></div>
+    ${saved ? `<div class="fine" style="margin:6px 0 0">${esc(r.name)}</div>` : ""}
+    <div class="figs">
+      <div class="fig"><b>${formatElevation(r.elevation.ascent, unit)}</b><span>Climb</span></div>
+      <div class="fig"><b>${r.elevation.maxGrade}%</b><span>Steepest</span></div>
+      <div class="fig"><b>${pct(r.extras.way.path)}</b><span>On paths</span></div>
     </div>
-    <div class="surface" title="Surface">
+    <canvas class="elev" data-i="${i}" aria-label="Elevation profile"></canvas>
+    <div class="surface" aria-hidden="true">
       <i class="paved" style="width:${s.paved * 100}%"></i><i class="unpaved" style="width:${s.unpaved * 100}%"></i>
     </div>
-    <div class="surface-legend"><span>■ Paved ${pct(s.paved)}</span><span style="color:#a16207">■ Trail/unpaved ${pct(s.unpaved)}</span>${s.unknown > 0.05 ? `<span>Unknown ${pct(s.unknown)}</span>` : ""}</div>
-    ${busy > 0.05 ? `<div class="warn">About ${pct(busy)} is on main roads. Check for pavements before you go.</div>` : ""}
-    ${(saved || i === state.selected) ? `<canvas class="elev" data-i="${i}"></canvas>` : ""}
+    <div class="surface-legend"><span><b>${pct(s.paved)}</b> paved</span><span><b>${pct(s.unpaved)}</b> trail or unpaved</span></div>
+    ${busy > 0.05 ? `<div class="warn">About ${pct(busy)} runs along main roads. Check for pavements.</div>` : ""}
     <div class="actions">
       <button class="garmin" data-act="garmin" data-i="${i}">Send to Garmin</button>
-      <button data-act="gpx" data-i="${i}">GPX</button>
-      ${saved ? `<button data-act="delete" data-i="${i}">Delete</button>` : `<button data-act="save" data-i="${i}">Save</button>`}
+      <button data-act="gpx" data-i="${i}" aria-label="Download GPX">GPX</button>
+      ${saved
+        ? `<button data-act="delete" data-i="${i}">Delete</button>`
+        : `<button data-act="save" data-i="${i}" class="${isSaved ? "saved-on" : ""}" ${isSaved ? "disabled" : ""}>${isSaved ? "Saved" : "Save"}</button>`}
     </div>
   </article>`;
 }
 
-function drawElevation(canvas, r, unit) {
+function drawElevation(canvas, r, unit, color) {
   const prof = r.elevation.profile;
-  if (!prof?.length) return;
+  if (!prof?.length || !canvas.clientWidth) return;
   const dpr = window.devicePixelRatio || 1;
   const w = canvas.clientWidth, h = canvas.clientHeight;
   canvas.width = w * dpr; canvas.height = h * dpr;
@@ -301,49 +322,75 @@ function drawElevation(canvas, r, unit) {
   const maxD = prof[prof.length - 1][0] || 1;
   let lo = r.elevation.minEle, hi = r.elevation.maxEle;
   if (hi - lo < 20) { const mid = (hi + lo) / 2; lo = mid - 10; hi = mid + 10; }
-  const padL = 34, padB = 14, padT = 6;
-  const x = (d) => padL + (d / maxD) * (w - padL - 4);
+  const padT = 14, padB = 2;
+  const x = (d) => (d / maxD) * w;
   const y = (e) => padT + (1 - (e - lo) / (hi - lo)) * (h - padT - padB);
+  const grad = ctx.createLinearGradient(0, padT, 0, h);
+  grad.addColorStop(0, color + "40");
+  grad.addColorStop(1, color + "05");
   ctx.beginPath();
-  ctx.moveTo(x(0), h - padB);
+  ctx.moveTo(0, h);
   prof.forEach(([d, e]) => ctx.lineTo(x(d), y(e)));
-  ctx.lineTo(x(maxD), h - padB);
+  ctx.lineTo(w, h);
   ctx.closePath();
-  ctx.fillStyle = "rgba(234, 88, 12, 0.15)";
+  ctx.fillStyle = grad;
   ctx.fill();
   ctx.beginPath();
   prof.forEach(([d, e], k) => (k ? ctx.lineTo(x(d), y(e)) : ctx.moveTo(x(d), y(e))));
-  ctx.strokeStyle = "#ea580c";
+  ctx.strokeStyle = color;
   ctx.lineWidth = 2;
+  ctx.lineJoin = "round";
   ctx.stroke();
-  ctx.fillStyle = "#64748b";
-  ctx.font = "11px system-ui, sans-serif";
-  ctx.fillText(formatElevation(hi, unit), 0, padT + 8);
-  ctx.fillText(formatElevation(lo, unit), 0, h - padB);
-  ctx.fillText("0", padL, h - 2);
-  const end = formatDistance(maxD, unit);
-  ctx.fillText(end, w - ctx.measureText(end).width - 2, h - 2);
+  ctx.fillStyle = "#5b6280";
+  ctx.font = "600 11px Barlow, system-ui, sans-serif";
+  const label = `${formatElevation(lo, unit)} – ${formatElevation(hi, unit)}`;
+  ctx.fillText(label, w - ctx.measureText(label).width, 10);
+}
+
+function renderDots() {
+  $("#dots").innerHTML = state.routes.map((_, i) => `<i class="${i === state.selected ? "on" : ""}"></i>`).join("");
 }
 
 function renderResults() {
   const el = $("#results");
-  if (!state.routes.length) { el.innerHTML = ""; return; }
   el.innerHTML = state.routes.map((r, i) => cardHtml(r, i)).join("");
-  el.querySelectorAll("canvas.elev").forEach((c) => drawElevation(c, state.routes[+c.dataset.i], state.prefs.unit));
+  el.querySelectorAll("canvas.elev").forEach((c) => drawElevation(c, state.routes[+c.dataset.i], state.prefs.unit, COLORS[+c.dataset.i]));
+  const shape = state.prefs.shape === "loop" ? "loops" : "out & backs";
+  $("#resultsTitle").textContent = `${state.distance} ${state.prefs.unit === "mi" ? "mile" : "km"} ${shape}`;
+  renderDots();
 }
 
 function renderSaved() {
   const el = $("#savedList");
-  if (!state.saved.length) { el.innerHTML = `<p class="empty">No saved routes yet. Tap “Save” on a route to keep it here.</p>`; return; }
+  if (!state.saved.length) { el.innerHTML = `<p class="empty">Routes you save appear here, ready to send to your watch again.</p>`; return; }
   el.innerHTML = state.saved.map((r, i) => cardHtml(r, i, { saved: true })).join("");
-  el.querySelectorAll("canvas.elev").forEach((c) => { const r = state.saved[+c.dataset.i]; drawElevation(c, r, r.unit); });
+  el.querySelectorAll("canvas.elev").forEach((c) => { const r = state.saved[+c.dataset.i]; drawElevation(c, r, r.unit, "#0e1330"); });
 }
 
-function selectRoute(i) {
+function selectRoute(i, { scrollCard = false } = {}) {
+  if (i === state.selected && !scrollCard) return;
   state.selected = i;
+  document.querySelectorAll("#results .card").forEach((c, k) => c.classList.toggle("selected", k === i));
+  renderDots();
   drawRoutes();
-  renderResults();
+  if (scrollCard && !isWide()) {
+    const card = $("#results").children[i];
+    card?.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "start" });
+  }
 }
+
+// Swiping the cards selects the route on the map.
+let scrollTimer;
+$("#results").addEventListener("scroll", () => {
+  clearTimeout(scrollTimer);
+  scrollTimer = setTimeout(() => {
+    const el = $("#results");
+    const first = el.children[0];
+    if (!first || isWide()) return;
+    const i = Math.round(el.scrollLeft / (first.offsetWidth + 12));
+    if (i !== state.selected && state.routes[i]) selectRoute(i);
+  }, 90);
+});
 
 /* ---------- export ---------- */
 function gpxFile(r, name) {
@@ -368,9 +415,9 @@ async function sendToGarmin(r, name) {
     if (navigator.canShare?.({ files: [f] })) {
       try {
         await navigator.share({ files: [f], title: name });
-        toast("In Garmin Connect: open the course, tap ⋯ then Send to Device.", 5000);
+        toast("In Garmin Connect, open the course, tap ⋯, then Send to Device.", 5000);
       } catch (e) {
-        if (e.name !== "AbortError") { download(file); toast("Sharing failed, so the GPX was downloaded instead."); }
+        if (e.name !== "AbortError") { download(file); toast("Couldn't open the share sheet, so the GPX was downloaded."); }
       }
       return;
     }
@@ -389,19 +436,36 @@ function compact(r) {
 }
 
 function saveRoute(r, i) {
-  const entry = { ...compact(r), id: Date.now(), name: routeName(r), unit: state.prefs.unit, savedAt: new Date().toISOString() };
+  const entry = { ...compact(r), id: Date.now(), sourceKey: r.key, name: routeName(r), unit: state.prefs.unit, savedAt: new Date().toISOString() };
   state.saved.unshift(entry);
-  if (!store.set("runloop.saved", state.saved)) { state.saved.shift(); toast("Couldn't save: storage is full or unavailable."); return; }
-  renderSaved();
-  toast(`Saved Route ${LETTERS[i]}.`);
+  if (!store.set("runloop.saved", state.saved)) { state.saved.shift(); toast("Couldn't save: this device's storage is full or unavailable."); return; }
+  const btn = document.querySelector(`#results [data-act=save][data-i="${i}"]`);
+  if (btn) { btn.textContent = "Saved"; btn.classList.add("saved-on"); btn.disabled = true; }
+  toast(`Route ${LETTERS[i]} saved.`);
 }
 
-/* ---------- UI wiring ---------- */
+/* ---------- plan form ---------- */
 function syncSegs() {
   document.querySelectorAll(".seg").forEach((seg) => {
     const name = seg.dataset.name;
     seg.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.value === state.prefs[name]));
   });
+}
+
+function renderPresets() {
+  const list = PRESETS[state.prefs.unit];
+  $("#presets").innerHTML = list
+    .map((v) => `<button type="button" class="preset ${v === state.distance ? "on" : ""}" data-v="${v}">${PRESET_NAMES[v] || v} ${PRESET_NAMES[v] ? "" : state.prefs.unit === "mi" ? "mi" : "k"}</button>`)
+    .join("");
+  $("#bibUnit").textContent = state.prefs.unit === "mi" ? "mi" : "km";
+}
+
+function setDistance(v) {
+  v = Math.round(Math.min(state.prefs.unit === "mi" ? 31 : 50, Math.max(1, v)) * 10) / 10;
+  state.distance = v;
+  $("#distanceInput").value = v;
+  store.set("runloop.distance", v);
+  renderPresets();
 }
 
 document.querySelectorAll(".seg").forEach((seg) => {
@@ -410,80 +474,91 @@ document.querySelectorAll(".seg").forEach((seg) => {
     if (!b) return;
     const name = seg.dataset.name;
     if (name === "unit" && state.prefs.unit !== b.dataset.value) {
-      // Convert the typed distance so 5 km becomes 3.1 mi rather than 5 mi.
-      const m = state.distance * (state.prefs.unit === "mi" ? MILE : KM);
-      state.distance = Math.round((m / (b.dataset.value === "mi" ? MILE : KM)) * 10) / 10;
-      $("#distanceInput").value = state.distance;
-      store.set("runloop.distance", state.distance);
+      // Convert so 5 km becomes 3.1 mi rather than 5 mi.
+      const m = state.distance * unitM();
+      state.prefs.unit = b.dataset.value;
+      setDistance(m / unitM());
     }
     state.prefs[name] = b.dataset.value;
     store.set("runloop.prefs", state.prefs);
     syncSegs();
-    if (name === "unit") { renderResults(); renderSaved(); }
+    if (name === "unit") renderPresets();
   });
 });
 
-$("#distanceInput").value = state.distance;
+$("#presets").addEventListener("click", (e) => {
+  const b = e.target.closest(".preset");
+  if (b) setDistance(+b.dataset.v);
+});
+document.querySelectorAll(".step").forEach((b) =>
+  b.addEventListener("click", () => setDistance(state.distance + 0.5 * +b.dataset.step))
+);
 $("#distanceInput").addEventListener("input", (e) => {
   const v = parseFloat(e.target.value);
-  if (v > 0) { state.distance = v; store.set("runloop.distance", v); }
+  if (v > 0) { state.distance = v; store.set("runloop.distance", v); renderPresets(); }
 });
-
-document.querySelectorAll(".tab").forEach((t) => t.addEventListener("click", () => {
-  document.querySelectorAll(".tab").forEach((x) => { x.classList.toggle("active", x === t); x.setAttribute("aria-selected", x === t); });
-  $("#tab-plan").hidden = t.dataset.tab !== "plan";
-  $("#tab-saved").hidden = t.dataset.tab !== "saved";
-  if (t.dataset.tab === "saved") renderSaved();
-}));
+$("#distanceInput").addEventListener("blur", () => setDistance(state.distance));
 
 $("#locateBtn").addEventListener("click", () => {
   if (!navigator.geolocation) return toast("Location isn't available in this browser.");
   toast("Finding you…");
   navigator.geolocation.getCurrentPosition(
     (p) => { setStart([p.coords.longitude, p.coords.latitude], { label: "your location" }); toast("Start set to your location."); },
-    (err) => toast(err.code === 1 ? "Location permission was denied." : "Couldn't get your location."),
+    (err) => toast(err.code === 1 ? "Location is blocked. Allow it in your browser settings, or tap the map." : "Couldn't get your location. Tap the map instead."),
     { enableHighAccuracy: true, timeout: 12000, maximumAge: 60000 }
   );
 });
 
-$("#searchInput").addEventListener("keydown", async (e) => {
-  if (e.key !== "Enter") return;
+$("#searchForm").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const text = e.target.value.trim();
+  const input = $("#searchInput");
+  const text = input.value.trim();
   if (!text) return;
   try {
     const c = map.getCenter();
     const q = new URLSearchParams({ text, size: "1", "focus.point.lon": c.lng.toFixed(4), "focus.point.lat": c.lat.toFixed(4) });
     const j = await ors(`/geocode/search?${q}`);
     const f = j.features?.[0];
-    if (!f) return toast("No match for that place.");
+    if (!f) return toast(`No place found for "${text}".`);
     setStart(f.geometry.coordinates.slice(0, 2), { label: f.properties.label });
-    e.target.blur();
+    input.blur();
+    if (state.view !== "plan") showView("plan");
   } catch (err) { toast(err.message); }
 });
 
-$("#planForm").addEventListener("submit", async (e) => {
-  e.preventDefault();
+async function runFind() {
   if (state.busy) return;
   if (!state.apiKey) { openSettings(); return toast("Add your OpenRouteService API key first."); }
   state.busy = true;
-  const btn = $("#findBtn");
-  btn.disabled = true;
+  const btn = $("#findBtn"), label = $("#findLabel"), again = $("#againBtn");
+  btn.disabled = true; again.disabled = true;
+  btn.classList.add("busy");
+  btn.style.setProperty("--p", "8%");
+  label.textContent = "Finding routes…";
+  if (state.view === "results") again.textContent = "Finding…";
   try {
-    state.routes = await findRoutes();
+    state.routes = await findRoutes((done, total) => btn.style.setProperty("--p", `${Math.round((done / total) * 100)}%`));
+    state.routes.forEach((r, k) => (r.key = `${Date.now()}-${k}`));
     state.selected = 0;
-    drawRoutes();
+    showView("results");
     renderResults();
-    $("#results").scrollIntoView({ behavior: "smooth", block: "start" });
-    if (state.routes.length < 3) toast(`Found ${state.routes.length} distinct route${state.routes.length > 1 ? "s" : ""}. Try again for more variety.`);
+    $("#results").scrollLeft = 0;
+    drawRoutes();
+    if (state.routes.length < 3) toast(`Found ${state.routes.length} different route${state.routes.length > 1 ? "s" : ""}. Tap New options for more.`);
   } catch (err) {
-    toast(err.message || "Something went wrong.", 5000);
+    toast(err.message || "Something went wrong. Try again.", 5000);
   } finally {
     state.busy = false;
-    btn.disabled = false;
-    $("#progress").hidden = true;
+    btn.disabled = false; again.disabled = false;
+    btn.classList.remove("busy");
+    label.textContent = "Find routes";
+    again.textContent = "New options";
   }
-});
+}
+
+$("#planForm").addEventListener("submit", (e) => { e.preventDefault(); runFind(); });
+$("#againBtn").addEventListener("click", runFind);
+$("#editBtn").addEventListener("click", () => showView("plan"));
 
 $("#results").addEventListener("click", (e) => {
   const act = e.target.closest("[data-act]");
@@ -495,8 +570,33 @@ $("#results").addEventListener("click", (e) => {
     return;
   }
   const card = e.target.closest(".card");
-  if (card && +card.dataset.i !== state.selected) selectRoute(+card.dataset.i);
+  if (card) selectRoute(+card.dataset.i, { scrollCard: true });
 });
+
+/* ---------- saved view ---------- */
+let prevView = "plan";
+$("#savedBtn").addEventListener("click", () => {
+  if (state.view === "saved") return $("#savedBack").click();
+  prevView = state.view;
+  renderSaved();
+  showView("saved");
+  if (state.saved.length) showSaved(0);
+});
+$("#savedBack").addEventListener("click", () => {
+  showView(prevView);
+  if (prevView === "results") drawRoutes(); else clearRoutes();
+});
+
+function showSaved(i) {
+  const r = state.saved[i];
+  if (!r) return;
+  clearRoutes();
+  const lls = r.coords.map((c) => [c[1], c[0]]);
+  routeLayers.push(L.polyline(lls, { color: "#fff", weight: 10, opacity: 0.9 }).addTo(map));
+  const line = L.polyline(lls, { color: "#0e1330", weight: 6 }).addTo(map);
+  routeLayers.push(line);
+  map.fitBounds(line.getBounds(), mapPadding());
+}
 
 $("#savedList").addEventListener("click", (e) => {
   const act = e.target.closest("[data-act]");
@@ -508,13 +608,11 @@ $("#savedList").addEventListener("click", (e) => {
   if (act?.dataset.act === "delete") {
     state.saved.splice(i, 1);
     store.set("runloop.saved", state.saved);
-    return renderSaved();
+    clearRoutes();
+    renderSaved();
+    return toast("Route deleted.");
   }
-  // Tap a saved card to show it on the map.
-  clearRoutes();
-  const line = L.polyline(r.coords.map((c) => [c[1], c[0]]), { color: "#0f172a", weight: 6 }).addTo(map);
-  routeLayers.push(line);
-  map.fitBounds(line.getBounds(), { padding: [24, 24] });
+  showSaved(i);
 });
 
 /* ---------- settings ---------- */
@@ -533,8 +631,8 @@ dlg.addEventListener("close", () => {
 
 /* ---------- init ---------- */
 syncSegs();
-renderSaved();
-if (state.start) setStart(state.start, { label: "last used start" });
+setDistance(state.distance);
+if (state.start) setStart(state.start, { label: "your last start point" });
 if (!state.apiKey) setTimeout(openSettings, 400);
 
 if ("serviceWorker" in navigator && location.protocol === "https:") {
