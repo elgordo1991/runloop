@@ -1,7 +1,7 @@
 import {
   KM, MILE, destinationPoint, elevationStats, summariseExtras, hillCategory, scoreRoute,
   pickDistinct, formatDistance, formatElevation, buildGpx,
-} from "./lib.js?v=5";
+} from "./lib.js?v=6";
 
 /* ---------- storage (wrapped: private modes can throw) ---------- */
 const store = {
@@ -106,11 +106,14 @@ class OrsError extends Error {
   constructor(status, message, code) { super(message); this.status = status; this.code = code; }
 }
 
+// OpenRouteService moved from api.openrouteservice.org to api.heigit.org (old host switched off Nov 2026).
+const ORS_BASE = "https://api.heigit.org";
+
 async function ors(path, body) {
   if (!state.apiKey) throw new OrsError(0, "Add your OpenRouteService API key in Settings first.");
   let res;
   try {
-    res = await fetch(`https://api.openrouteservice.org${path}`, {
+    res = await fetch(`${ORS_BASE}${path}`, {
     method: body ? "POST" : "GET",
     headers: {
       Authorization: state.apiKey,
@@ -161,7 +164,7 @@ async function directions(prefs, coordinates, roundTrip) {
   if (roundTrip) body.options.round_trip = roundTrip;
   if (weightingsSupported) body.options.profile_params = { weightings: weightingsFor(prefs) };
   try {
-    return await ors(`/v2/directions/${profileFor(prefs)}/geojson`, body);
+    return await ors(`/openrouteservice/v2/directions/${profileFor(prefs)}/geojson`, body);
   } catch (e) {
     // If the server doesn't accept the green/quiet weightings, carry on without them.
     if (e.status === 400 && weightingsSupported && /weight|profile_params|green|quiet/i.test(e.message)) {
@@ -192,13 +195,18 @@ function finishRoute(r, kind, prefs, target) {
 
 const notRoutable = (e) => e.status === 404 || [2009, 2010, 2099].includes(e.code) || /routable|could not find/i.test(e.message);
 
+// ORS loop lengths often overshoot (5 km asked can come back ~9 km), so learn the
+// requested/actual ratio from each attempt and start later candidates from it.
+let loopFactor = 1;
+
 async function loopCandidate(prefs, target, seed, points) {
-  let length = target, best = null;
-  for (let attempt = 0; attempt < 3; attempt++) {
+  let length = target * loopFactor, best = null;
+  for (let attempt = 0; attempt < 4; attempt++) {
     const r = featureToRoute(await directions(prefs, [state.start], { length: Math.round(length), points, seed }));
+    if (r.distance > 0) loopFactor = Math.min(2, Math.max(0.3, loopFactor * 0.5 + (length / r.distance) * 0.5));
     if (!best || Math.abs(r.distance - target) < Math.abs(best.distance - target)) best = r;
     if (Math.abs(r.distance - target) / target <= 0.03) break;
-    length *= Math.min(1.6, Math.max(0.6, target / Math.max(1, r.distance)));
+    length *= Math.min(1.8, Math.max(0.4, target / Math.max(1, r.distance)));
   }
   return finishRoute(best, "loop", prefs, target);
 }
@@ -236,6 +244,7 @@ async function runPool(tasks, limit, onDone) {
 
 async function findRoutes(onProgress) {
   const prefs = state.prefs;
+  loopFactor = 1;
   const target = state.distance * unitM();
   if (!state.start) throw new OrsError(0, "Set a start point first: search, use your location, or tap the map.");
   if (!(target >= 1000 && target <= 50000)) throw new OrsError(0, `Pick a distance between ${prefs.unit === "mi" ? "0.7 and 31 miles" : "1 and 50 km"}.`);
@@ -531,7 +540,7 @@ $("#searchForm").addEventListener("submit", async (e) => {
   try {
     const c = map.getCenter();
     const q = new URLSearchParams({ text, size: "1", "focus.point.lon": c.lng.toFixed(4), "focus.point.lat": c.lat.toFixed(4) });
-    const j = await ors(`/geocode/search?${q}`);
+    const j = await ors(`/pelias/v1/search?${q}`);
     const f = j.features?.[0];
     if (!f) return toast(`No place found for "${text}".`);
     setStart(f.geometry.coordinates.slice(0, 2), { label: f.properties.label });
