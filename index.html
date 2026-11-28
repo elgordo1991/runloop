@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>RunLoop</title>
+  <meta name="theme-color" content="#0f172a" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="RunLoop" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="icon" href="icons/icon-192.png" />
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="logo" aria-hidden="true"></span>RunLoop</div>
+    <button id="settingsBtn" class="icon-btn" aria-label="Settings">
+      <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M19.4 13a7.6 7.6 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.5 7.5 0 0 0-1.7-1L15 3h-4l-.4 2.7a7.5 7.5 0 0 0-1.7 1l-2.5-1-2 3.5L6.6 11a7.6 7.6 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1a7.5 7.5 0 0 0 1.7 1L11 21h4l.4-2.7a7.5 7.5 0 0 0 1.7-1l2.5 1 2-3.5zM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z" transform="translate(-1 0)"/></svg>
+    </button>
+  </header>
+
+  <div id="map" aria-label="Map"></div>
+
+  <section class="panel" id="panel">
+    <div class="grabber" aria-hidden="true"></div>
+    <nav class="tabs" role="tablist">
+      <button role="tab" class="tab active" data-tab="plan" aria-selected="true">Plan</button>
+      <button role="tab" class="tab" data-tab="saved" aria-selected="false">Saved</button>
+    </nav>
+
+    <div class="tab-body" id="tab-plan">
+      <form id="planForm" autocomplete="off">
+        <div class="row start-row">
+          <button type="button" id="locateBtn" class="chip-btn">◎ My location</button>
+          <div class="search">
+            <input id="searchInput" type="search" placeholder="…or search a start point" enterkeyhint="search" />
+          </div>
+        </div>
+        <p class="hint" id="startHint">Or tap the map to set your start.</p>
+
+        <div class="row distance-row">
+          <label class="field grow">
+            <span>Distance</span>
+            <input id="distanceInput" type="number" inputmode="decimal" min="1" max="50" step="0.1" value="5" required />
+          </label>
+          <div class="seg" data-name="unit">
+            <button type="button" data-value="km" class="on">km</button>
+            <button type="button" data-value="mi">mi</button>
+          </div>
+        </div>
+
+        <div class="field">
+          <span>Shape</span>
+          <div class="seg wide" data-name="shape">
+            <button type="button" data-value="loop" class="on">Loop</button>
+            <button type="button" data-value="outback">Out &amp; back</button>
+          </div>
+        </div>
+
+        <div class="field">
+          <span>Terrain</span>
+          <div class="seg wide" data-name="terrain">
+            <button type="button" data-value="any" class="on">Any</button>
+            <button type="button" data-value="road">Road</button>
+            <button type="button" data-value="trail">Trail</button>
+          </div>
+        </div>
+
+        <div class="field">
+          <span>Hills</span>
+          <div class="seg wide" data-name="hills">
+            <button type="button" data-value="any" class="on">Any</button>
+            <button type="button" data-value="flat">Flat</button>
+            <button type="button" data-value="rolling">Rolling</button>
+            <button type="button" data-value="hilly">Hilly</button>
+          </div>
+        </div>
+
+        <button id="findBtn" class="primary" type="submit">Find routes</button>
+        <p class="progress" id="progress" hidden></p>
+      </form>
+
+      <div id="results" class="results"></div>
+      <p class="disclaimer">Routes use walking and footpath data from OpenStreetMap and avoid motorways, but map data isn't perfect. Use your judgement on the day, especially after dark.</p>
+    </div>
+
+    <div class="tab-body" id="tab-saved" hidden>
+      <div id="savedList" class="results"></div>
+    </div>
+  </section>
+
+  <dialog id="settingsDialog">
+    <form method="dialog" id="settingsForm">
+      <h2>Settings</h2>
+      <label class="field">
+        <span>OpenRouteService API key</span>
+        <input id="apiKeyInput" type="password" autocomplete="off" spellcheck="false" placeholder="Paste your key" />
+      </label>
+      <p class="hint">Stored only on this device. Get a free key at <a href="https://openrouteservice.org/dev/#/signup" target="_blank" rel="noopener">openrouteservice.org</a>.</p>
+      <div class="dialog-actions">
+        <button value="cancel" class="ghost">Cancel</button>
+        <button value="save" id="saveSettings" class="primary small">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
