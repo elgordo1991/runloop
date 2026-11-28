@@ -30,6 +30,8 @@ svg { fill: currentColor; }
 
 #map { position: fixed; inset: 0; z-index: 0; background: #e8ebf2; }
 .leaflet-control-zoom { display: none; }
+/* Calm the OSM colours so routes stand out */
+.leaflet-tile-pane { filter: saturate(.55) contrast(.92) brightness(1.04); }
 .leaflet-control-attribution { font-size: 10px; background: rgba(255,255,255,.75) !important; }
 
 /* ---------- floating top bar ---------- */

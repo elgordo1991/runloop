@@ -1,7 +1,7 @@
 import {
   KM, MILE, destinationPoint, elevationStats, summariseExtras, hillCategory, scoreRoute,
   pickDistinct, formatDistance, formatElevation, buildGpx,
-} from "./lib.js?v=3";
+} from "./lib.js?v=4";
 
 /* ---------- storage (wrapped: private modes can throw) ---------- */
 const store = {
@@ -41,10 +41,9 @@ function toast(msg, ms = 3200) {
 
 /* ---------- map ---------- */
 const map = L.map("map", { zoomControl: false, attributionControl: true }).setView([54.3, -2.5], 6);
-L.tileLayer("https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png", {
-  maxZoom: 20,
-  subdomains: "abcd",
-  attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a> · Routes <a href="https://openrouteservice.org">openrouteservice</a>',
+L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+  maxZoom: 19,
+  attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> · Routes <a href="https://openrouteservice.org">openrouteservice</a>',
 }).addTo(map);
 
 const startIcon = L.divIcon({ className: "", html: '<div class="start-pin"></div>', iconSize: [22, 22], iconAnchor: [11, 11] });
